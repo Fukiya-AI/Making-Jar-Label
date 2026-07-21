@@ -1,0 +1,25 @@
+# 実データ（幼稚園名・園児数などを含むラベルExcel）はコミットしない
+*.xlsx
+*.xls
+!サンプル*.xlsx
+!サンプル*.xls
+
+# APIキー・パスワード
+.env
+.env.*
+secrets.toml
+.streamlit/secrets.toml
+
+# Python自動生成ファイル
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS・エディタの自動生成ファイル
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ログ・一時ファイル
+*.log
