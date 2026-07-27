@@ -122,51 +122,70 @@ def _advance_to_row_start(slot):
     return slot
 
 
+def _group_by_sheet(labels):
+    """同じsource_sheet（得意先）が連続する塊ごとにまとめる。抽出順はシート単位なので必ず連続する。"""
+    groups = []
+    for label in labels:
+        if groups and groups[-1][0]["source_sheet"] == label["source_sheet"]:
+            groups[-1].append(label)
+        else:
+            groups.append([label])
+    return groups
+
+
 def pack_labels(wb, labels: list[dict]) -> list[dict]:
     """labelsを1枚の新規シートに詰め直す（wbを直接変更する）。
 
     24枠（3列×8行）ごとにページ区切り（改ページ）を挿入し、印刷時は元と同じ
     A4 1ページ=24枠のレイアウトになる。UI表示用に詰め先ページ情報を付けて返す。
+
+    同じ得意先（シート）がページをまたがらないよう、得意先の切れ目では
+    「次の行頭+1行空け」た位置からその得意先の全件が今のページに収まるかを
+    確認し、収まらなければ次のページの先頭から詰め直す。ただし得意先1件だけで
+    1ページ（24枠）を超えるボリュームの場合は、新しいページから始めても
+    どのみち次ページにまたがってしまうため例外として許容する。
     """
     packed = []
     ws = _new_sheet(wb)
     slot_in_page = 0
     page_no = 1
-    prev_sheet = None
     last_row_set = GRID_START_ROW - 1
     max_row_in_grid = -1
 
-    for label in labels:
-        if prev_sheet is not None and label["source_sheet"] != prev_sheet:
-            slot_in_page = _advance_to_row_start(slot_in_page) + GRID_COLS
+    groups = _group_by_sheet(labels)
 
-        if slot_in_page >= LABELS_PER_PAGE:
-            # 得意先の切れ目の空き行がページ末尾にかかる場合、そのままでは
-            # 1ページが24枠を超えて（ラベル用紙からはみ出して）しまうため、
-            # 空き行は挿入せずに次のページの先頭から詰め直す。
-            new_page_row_in_grid = page_no * GRID_ROWS
-            new_page_row0 = GRID_START_ROW + new_page_row_in_grid * BLOCK_ROWS
-            ws.row_breaks.append(Break(id=new_page_row0 - 1))
-            page_no += 1
-            slot_in_page = 0
+    for group_index, group in enumerate(groups):
+        if group_index > 0:
+            aligned_slot = _advance_to_row_start(slot_in_page) + GRID_COLS
+            if aligned_slot + len(group) <= LABELS_PER_PAGE:
+                slot_in_page = aligned_slot
+            else:
+                slot_in_page = LABELS_PER_PAGE
 
-        row_in_grid_in_page, col_in_grid = divmod(slot_in_page, GRID_COLS)
-        row_in_grid = (page_no - 1) * GRID_ROWS + row_in_grid_in_page
-        row0 = GRID_START_ROW + row_in_grid * BLOCK_ROWS
-        col0 = GRID_START_COL + col_in_grid * BLOCK_COLS
+        for label in group:
+            if slot_in_page >= LABELS_PER_PAGE:
+                new_page_row_in_grid = page_no * GRID_ROWS
+                new_page_row0 = GRID_START_ROW + new_page_row_in_grid * BLOCK_ROWS
+                ws.row_breaks.append(Break(id=new_page_row0 - 1))
+                page_no += 1
+                slot_in_page = 0
 
-        last_row_set = _ensure_row_heights(ws, last_row_set, row0 + BLOCK_ROWS - 1)
-        _write_label(ws, label, row0, col0)
+            row_in_grid_in_page, col_in_grid = divmod(slot_in_page, GRID_COLS)
+            row_in_grid = (page_no - 1) * GRID_ROWS + row_in_grid_in_page
+            row0 = GRID_START_ROW + row_in_grid * BLOCK_ROWS
+            col0 = GRID_START_COL + col_in_grid * BLOCK_COLS
 
-        packed.append({
-            **label,
-            "page": page_no,
-            "row": row_in_grid_in_page + 1,
-            "col": col_in_grid + 1,
-        })
-        max_row_in_grid = max(max_row_in_grid, row_in_grid)
-        slot_in_page += 1
-        prev_sheet = label["source_sheet"]
+            last_row_set = _ensure_row_heights(ws, last_row_set, row0 + BLOCK_ROWS - 1)
+            _write_label(ws, label, row0, col0)
+
+            packed.append({
+                **label,
+                "page": page_no,
+                "row": row_in_grid_in_page + 1,
+                "col": col_in_grid + 1,
+            })
+            max_row_in_grid = max(max_row_in_grid, row_in_grid)
+            slot_in_page += 1
 
     if max_row_in_grid >= 0:
         last_row = GRID_START_ROW + max_row_in_grid * BLOCK_ROWS + BLOCK_ROWS - 1
